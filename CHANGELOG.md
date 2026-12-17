@@ -6,6 +6,14 @@ All notable changes to this addon are documented here. Format loosely follows
 (`-phaseN.M`) mark in-flight development iterations and are not released to
 HACS.
 
+## [1.1.5] — 2026-12-17
+
+### Fixed
+
+- The app could fail to start with `database "homeassistant" already exists`:
+  a race in the database existence check reported an existing database as
+  missing.
+
 ## [1.1.4] — 2026-10-15
 
 ### Fixed

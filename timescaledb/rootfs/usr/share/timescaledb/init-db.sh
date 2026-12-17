@@ -112,7 +112,10 @@ gosu postgres pg_ctl -D "${PGDATA}" -w -o "-p 5432 -k /tmp" start
 pg_isready --host=/tmp --username=postgres --timeout=30
 
 # Create database if not exists
-if ! psql -U postgres -h /tmp -tc "SELECT 1 FROM pg_database WHERE datname = '${DB_NAME}'" | grep -q 1; then
+# Capture, don't pipe into `grep -q`: grep exits on the first match, psql can then die
+# of SIGPIPE, and pipefail reports the existing database as missing.
+DB_EXISTS=$(psql -U postgres -h /tmp -Atc "SELECT 1 FROM pg_database WHERE datname = '${DB_NAME}'")
+if [[ "${DB_EXISTS}" != "1" ]]; then
     bashio::log.info "Creating database '${DB_NAME}'..."
     psql -U postgres -h /tmp -c "CREATE DATABASE \"${DB_NAME}\" ENCODING 'UTF8' LC_COLLATE 'en_US.UTF-8' LC_CTYPE 'en_US.UTF-8' TEMPLATE template0;"
 fi
