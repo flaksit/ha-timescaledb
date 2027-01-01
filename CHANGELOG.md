@@ -6,6 +6,18 @@ All notable changes to this addon are documented here. Format loosely follows
 (`-phaseN.M`) mark in-flight development iterations and are not released to
 HACS.
 
+## [Unreleased]
+
+### Changed
+
+- pgBackRest 2.59.3 → 2.60.2.
+
+### Fixed
+
+- The image could not be built, and so the app not installed or updated: Alpine
+  edge no longer has pgBackRest 2.59.3, and newer versions need a library that
+  the TimescaleDB image does not have.
+
 ## [1.1.5] — 2026-12-17
 
 ### Fixed

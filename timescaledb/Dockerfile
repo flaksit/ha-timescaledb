@@ -6,15 +6,17 @@ ARG BUILD_FROM
 # with the source-built PG18 in /usr/local/bin and creates /etc/postgresql as
 # a symlink that breaks `COPY rootfs /` later. Multi-stage takes only the
 # pgbackrest binary plus missing .so libs (libssh2, libbz2) into the runtime.
-# WHY the stage is FROM ${BUILD_FROM}: the copied libs then come from the same
-# Alpine release as the runtime, and only libs the runtime lacks are copied.
-# A separate alpine:3.x stage copied every linked lib, overwriting the
-# runtime's musl/openssl with another release's builds — which PostgreSQL
-# then ran on too. It also keeps the stage's Alpine in lockstep with the
-# TimescaleDB image, so there is no separate Alpine version to bump.
-# WHAT ldd guard catches: an edge pgbackrest build that needs newer libs than
-# the runtime's Alpine release provides. The RUN step in the runtime stage
-# fails the build if any library or symbol is unresolved.
+# WHY the stage is FROM alpine:edge: pgbackrest comes from edge, and can need
+# newer libs than those of the TimescaleDB image's Alpine release. Installed on
+# top of that image, apk then refuses, as both versions of such a lib can't be
+# installed together (pgbackrest 2.60.2 needs libxml2.so.16, PostgreSQL there
+# libxml2.so.2).
+# WHY only libs the runtime lacks are copied: copying every linked lib would
+# overwrite the runtime's musl/openssl with edge's builds, on which PostgreSQL
+# then runs too.
+# WHAT ldd guard catches: a pgbackrest build that needs newer versions of the
+# libs that the runtime does have. The RUN step in the runtime stage fails the
+# build if any library or symbol is unresolved.
 # VERSION note: pgbackrest is pulled from alpine:edge community because Alpine
 # stable lags behind upstream releases. The pinned version is subject to an
 # upstream pgbackrest bug in storageSftpPathCreate (path-create infinite
@@ -22,22 +24,24 @@ ARG BUILD_FROM
 # filed yet). The bug is avoided by configuring pgBackRest against Hetzner
 # *sub-account* chroots at repo-path `/`, not against the main account with
 # subpaths. See DOCS.md section "Backup (pgBackRest to Hetzner Storage Box)".
-FROM ${BUILD_FROM} AS pgbackrest-stage
+FROM ${BUILD_FROM} AS runtime-libs
+# By name, not by path: the image has libpq in /usr/local/lib.
+RUN find /lib /usr/lib /usr/local/lib -name '*.so*' -exec basename {} \; | sort -u > /tmp/runtime-libs
 
-# Snapshot the runtime's libs so the export below can skip them.
-RUN find /lib /usr/lib -name '*.so*' | sort > /tmp/libs-before
+FROM alpine:edge AS pgbackrest-stage
+COPY --from=runtime-libs /tmp/runtime-libs /tmp/runtime-libs
 
 # renovate: datasource=apk depName=pgbackrest
-RUN apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/edge/community "pgbackrest=2.59.3-r0"
+RUN apk add --no-cache "pgbackrest=2.60.2-r0"
 
 # Export the pgbackrest binary plus only the .so files the runtime image lacks
-# (currently libssh2.so.1, libbz2.so.1; ldd parsing picks up future additions).
+# (currently libssh2.so.1, libbz2.so.1, libxml2.so.16; ldd parsing picks up future additions).
 RUN set -eux; \
     mkdir -p /export/usr/bin; \
     cp /usr/bin/pgbackrest /export/usr/bin/pgbackrest; \
     LIBS=$(ldd /usr/bin/pgbackrest | awk '/=>/ {print $3}' | grep -E '^/(usr/)?lib/' || true); \
     for L in $LIBS; do \
-      grep -qxF "$L" /tmp/libs-before && continue; \
+      grep -qxF "$(basename $L)" /tmp/runtime-libs && continue; \
       mkdir -p "/export$(dirname $L)"; \
       cp -aL "$L" "/export$L"; \
     done
@@ -97,7 +101,7 @@ RUN set -eux; \
     chmod +x /usr/bin/tempio
 
 # Install pgbackrest from staging image — see top-of-file comment block for rationale.
-# Copies binary + delta .so libs (libssh2, libbz2) from /export/ into the runtime
+# Copies binary + delta .so libs (libssh2, libbz2, libxml2) from /export/ into the runtime
 # filesystem, then fails the build immediately if any symbol is unresolved.
 COPY --from=pgbackrest-stage /export/ /
 
