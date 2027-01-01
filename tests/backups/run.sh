@@ -122,12 +122,12 @@ moment() { # <name>: remember this moment and what the database holds
 }
 
 restore() { # <repository> <time|immediate: the end of the backup> <moment> [backup label]
-  local target="--type=time --target='$(cat "$WORK/$3.at")' --target-action=promote"
-  if [ "$2" = immediate ]; then target="--type=immediate --target-action=promote"; fi
+  local target="--type=immediate"
+  if [ "$2" = time ]; then target="--type=time --target='$(<"$WORK/$3.at")'"; fi
   sql 'select pg_switch_wal()' >/dev/null
   in_app "
     rm -rf /tmp/restored; install -d -o postgres -m 700 /tmp/restored
-    pgbr --repo=$1 ${4:+--set=$4} --pg1-path=/tmp/restored $target restore
+    pgbr --repo=$1 ${4:+--set=$4} --pg1-path=/tmp/restored $target --target-action=promote restore
     gosu postgres pg_ctl -D /tmp/restored -w -t 120 -l /tmp/restored.log \
       -o '-p 5499 -k /tmp -c archive_mode=off' start >/dev/null || { grep -E 'ERROR|FATAL' /tmp/restored.log; exit 1; }
     for _ in \$(seq 60); do
