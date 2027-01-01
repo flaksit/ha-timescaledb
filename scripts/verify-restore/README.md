@@ -40,6 +40,7 @@ the live TimescaleDB instance for row count comparison. Run from the repo root o
 | `--secrets-dir <path>` | none | Path to a local directory containing pre-copied secret files (last resort, priority 3). |
 | `--pass-path <prefix>` | none | Pass store path prefix for offline secret retrieval (priority 2), e.g. `ha-timescaledb`. Offline, `pgbackrest.conf` is also read from `<prefix>/pgbackrest.conf` unless `--pgbackrest-conf` is given. |
 | `--pgbackrest-conf <path>` | none | Path to a local `pgbackrest.conf` file, used instead of the live container's (offline DR scenario). Takes precedence over the `pass` copy. |
+| `--max-recovery-lag <s>` | `3900` | For repo1: how many seconds the restored database may be behind the live one. See [Recovery lag](#recovery-lag-repo1). |
 | `--keep` | off | After a successful verify, leave the verify container and PostgreSQL running so the restored database can be inspected interactively. The script prints the exact `docker exec … psql` connection command and the `docker rm -f` cleanup command when it exits. On failure the container is still removed. |
 
 ## Credential acquisition
@@ -106,6 +107,12 @@ Thresholds:
 |------|----------|---------|
 | repo1 | Daily | 25 hours (90 000 s) |
 | repo2 | Annual (Jan 1) | 1 year (31 536 000 s) |
+
+### Recovery lag (repo1)
+
+The restored database must reach almost the same moment as the live one, which shows that the WAL after the backup is in the repository and is replayed. The default limit is 3900 s: PostgreSQL archives a WAL segment when it is full, but at least every `archive_timeout_seconds` (3600 s by default), so that much can be missing while all is well; 300 s are for the restore itself.
+
+So within 3900 s after a backup the check also passes without any WAL. The script then prints a warning: run it again later.
 
 ### Secondary: Row count exact match
 

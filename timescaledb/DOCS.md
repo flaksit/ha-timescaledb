@@ -511,6 +511,15 @@ To restore to a fresh HA host (disaster recovery), follow the
 [DR runbook](#disaster-recovery-runbook) instead — that procedure restores directly
 to `/data/postgres` after staging secrets.
 
+#### A restore stops at a wrong page checksum
+
+A restored file then has a damaged page (8 kB of a table or index), so the page was damaged in the database itself when the backup was made. The restore stops with `ERROR: [026]: invalid page checksum(s) found in file …`, and what it wrote so far can't start.
+
+1. Look for an older backup without the damage: `pgbackrest --stanza=timescaledb info` lists the backups, and `info --repo=1 --set=<label>` shows an `error list` if that one has damaged pages. Restore it by adding `--set=<label> --type=immediate --target-action=promote` to the restore command. You lose what was recorded after that backup.
+2. Or restore the damaged one anyway: run the same command again with `--delta --no-checksum-page-error`. It then only warns. PostgreSQL starts, but a query that reads the damaged page gives an error. Find the table with `SELECT pg_filenode_relation(0, <number>)`, where the number is the last part of the file name in the error, without any `.1` or `_vm` after it. An index can be made anew with `REINDEX`; of a table the rows on that page are lost.
+
+A daily backup of a damaged page does not fail: it logs `invalid page checksum found in file …`. While the oldest backup to keep has such a page, no old backups or WAL are removed from that repository, so it grows.
+
 ### Drill commands
 
 Run these command sequences quarterly to confirm both repos remain readable and restorable.
@@ -773,6 +782,8 @@ ssh ha "docker exec \
 
 Expected final output line: `restore command end: completed successfully`
 
+If it stops with `invalid page checksum(s) found in file …`, see [A restore stops at a wrong page checksum](#a-restore-stops-at-a-wrong-page-checksum).
+
 #### Step 7. Start PostgreSQL and verify row counts
 
 Restart the app (or start PostgreSQL directly via the app's restart button). PostgreSQL will
@@ -782,11 +793,11 @@ After the app log shows `Database 'homeassistant' with TimescaleDB ready`, verif
 
 ```bash
 ssh ha "docker exec $CONTAINER psql -h /tmp -U postgres -d homeassistant \
-  -c 'SELECT count(*), max(time), min(time) FROM states'"
+  -c 'SELECT count(*), max(last_updated), min(last_updated) FROM states'"
 ```
 
 The row count should match the last known count within roughly 1 hour of unarchived WAL
-(bounded by `archive_timeout_seconds`, default 3600s). The `max(time)` value confirms the
+(bounded by `archive_timeout_seconds`, default 3600s). The `max(last_updated)` value confirms the
 restore point.
 
 #### Step 8. Reconnect Home Assistant integrations

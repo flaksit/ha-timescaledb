@@ -105,7 +105,8 @@ backup() { sql checkpoint; in_app "pgbr --repo=$1 --type=$2 backup"; }
 yearly() { # the full backup to the second repository, as the schedule makes it
   sql checkpoint
   in_app 'enable_dual_archive; WAL=$(force_wal_switch); wait_for_wal_in_repo2 "$WAL" 120
-          pgbr --repo=2 --type=full backup; disable_dual_archive'
+          pgbr --repo=2 --type=full backup; disable_dual_archive
+          post_yearly_archive_cleanup'
 }
 
 fill() { # <rows>: new rows, and a change in old ones so that incremental backups have work
@@ -150,13 +151,29 @@ labels() { in_app "pgbr --repo=$1 --output=json info" | jq -r '.[0].backup[].lab
 mkdir "$WORK/bin"
 printf '#!/bin/sh\nfor COMMAND; do :; done\nexec sh -c "$COMMAND"\n' >"$WORK/bin/ssh"
 chmod +x "$WORK/bin/ssh"
+verify_restore() { # <repository>
+  # The made-up rows are 1 s apart. With the normal limit of over an hour it would
+  # also pass when none of the WAL after the last backup is restored.
+  PATH="$WORK/bin:$PATH" "$HERE/../../scripts/verify-restore/verify-restore.sh" \
+    --container "$ID-app" --repo "$1" --max-recovery-lag 1 >"$WORK/user-check" 2>&1
+}
 user_check() {
   for R in 1 2; do
-    PATH="$WORK/bin:$PATH" "$HERE/../../scripts/verify-restore/verify-restore.sh" \
-      --container "$ID-app" --repo "$R" >"$WORK/user-check" 2>&1 \
-      || { tail -40 "$WORK/user-check"; die "verify-restore.sh, repository $R"; }
+    verify_restore "$R" || { tail -40 "$WORK/user-check"; die "verify-restore.sh, repository $R"; }
     sed -n "s/^PASS: row count/verify-restore.sh, repository $R: row count/p" "$WORK/user-check"
   done
+}
+user_check_without_wal() { # the script must notice that the WAL after the last backup is gone
+  local last
+  last="$(in_app 'pgbr --repo=1 --output=json info' | jq -r '.[0].backup[-1].archive.stop')"
+  docker exec "$ID-sftp" sh -c "mkdir /srv/hidden; cd /srv/repo1/archive/timescaledb
+    for F in \$(find . -name '0*-*.zst'); do
+      [ \"\$(basename \$F | cut -c1-24)\" \\> $last ] && mv \$F /srv/hidden/; done
+    ls /srv/hidden | grep -q ." || die "there is no WAL after the last backup"
+  ! verify_restore 1 || die "verify-restore.sh passes without the WAL after the last backup"
+  grep -q '^FAIL: recovery lag' "$WORK/user-check" || { tail -40 "$WORK/user-check"; die "verify-restore.sh fails on something else"; }
+  docker exec "$ID-sftp" sh -c 'cd /srv/repo1/archive/timescaledb/*/*/ && mv /srv/hidden/* . && rmdir /srv/hidden'
+  echo "verify-restore.sh fails, as it should, without the WAL after the last backup"
 }
 
 verify() { # the check of the running setup, and the weekly check of every file
@@ -209,6 +226,7 @@ restore 2 immediate old-yearly "$OLD_YEARLY"
 verify
 echo "The newest backups are those of the new app:"
 user_check
+user_check_without_wal
 sql "$fingerprint" >"$WORK/before"
 stop
 
