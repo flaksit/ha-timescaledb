@@ -1,2 +1,5 @@
 #!/command/with-contenv bashio
+# WHY down-signal is SIGINT, and not the default SIGTERM: on SIGTERM PostgreSQL
+# waits for all clients to leave, and the recorder stays connected, so the app was
+# killed after its timeout. SIGINT disconnects them, and archives the last WAL.
 exec gosu postgres postgres -D /data/postgres -k /tmp

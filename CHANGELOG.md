@@ -6,6 +6,15 @@ All notable changes to this addon are documented here. Format loosely follows
 (`-phaseN.M`) mark in-flight development iterations and are not released to
 HACS.
 
+## [1.2.1] — 2027-01-01
+
+### Fixed
+
+- Stopping the app waited until all clients had left the database. As the
+  recorder stays connected, the app was killed after 60 seconds, and the
+  database had to recover at the next start. It now disconnects the clients and
+  shuts down cleanly.
+
 ## [1.2.0] — 2027-01-01
 
 ### Added
