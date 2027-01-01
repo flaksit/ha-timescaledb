@@ -15,12 +15,13 @@ REPO="1"                          # which repo to restore from (1 or 2)
 SECRETS_DIR_FLAG=""               # --secrets-dir: local directory with pre-copied secrets (priority 3)
 PASS_PREFIX=""                    # --pass-path: pass store path prefix (priority 2)
 PGBACKREST_CONF_PATH=""           # --pgbackrest-conf: local pgbackrest.conf to use (offline fallback)
-DOCKER_IMAGE="timescale/timescaledb:latest-pg18"
+APP_DIR="$(cd "$(dirname "$0")/../../timescaledb" && pwd)"
+DOCKER_IMAGE="timescaledb-verify-restore"   # built below from APP_DIR
 CONTAINER_NAME="pgbackrest-verify-$$"   # unique name per run; cleaned up on EXIT
 KEEP=0                            # --keep: skip container teardown + leave PG running for inspection
 # Default ties to the addon's archive_timeout_seconds default (3600 — see
 # timescaledb/config.yaml). The 300s slack covers verify-container startup,
-# pgbackrest install, restore, PG start, and the final archive-get round trips
+# restore, PG start, and the final archive-get round trips
 # observed in practice. Override with --max-recovery-lag when the live cluster
 # runs a non-default archive_timeout.
 MAX_RECOVERY_LAG=3900             # --max-recovery-lag: seconds, repo1 PITR lag ceiling
@@ -271,10 +272,22 @@ else
 fi
 
 # ────────────────────────────────────────────────────────────────────────────
-# Pull Docker image (done before starting container so errors surface early)
+# Build the image: the app's own TimescaleDB and pgBackRest, without its services.
+#
+# WHY from the app's Dockerfile: a pgBackRest older than the one that wrote the
+# backups is not guaranteed to read them, so both must come from the same pin.
 # ────────────────────────────────────────────────────────────────────────────
-echo "==> Pulling Docker image ${DOCKER_IMAGE} ..."
-docker pull "${DOCKER_IMAGE}"
+case "$(docker version --format '{{.Server.Arch}}')" in
+  arm64) BASE_KEY=aarch64 ;;
+  *)     BASE_KEY=amd64 ;;
+esac
+BUILD_FROM=$(sed -n "s/^  ${BASE_KEY}: *//p" "${APP_DIR}/build.yaml")
+PGBACKREST_VERSION=$(sed -n 's/^  PGBACKREST_VERSION: "\(.*\)"/\1/p' "${APP_DIR}/build.yaml")
+echo "==> Building the verify image: ${BUILD_FROM} with pgBackRest ${PGBACKREST_VERSION} ..."
+docker build --quiet --target timescaledb-pgbackrest -t "${DOCKER_IMAGE}" \
+  --build-arg BUILD_FROM="${BUILD_FROM}" \
+  --build-arg PGBACKREST_VERSION="${PGBACKREST_VERSION}" \
+  "${APP_DIR}"
 
 # ────────────────────────────────────────────────────────────────────────────
 # Start the verify container with sleep entrypoint (NOT the normal PG start)
@@ -324,27 +337,6 @@ docker exec "${CONTAINER_NAME}" chmod 0644 /secrets/known_hosts
 # producing a green PASS that masks a broken WAL-replay path. Aligns with the
 # pgbackrest.conf comment "pgbackrest opens them directly as postgres UID".
 docker exec "${CONTAINER_NAME}" chown 70:70 /secrets/id_ed25519 /secrets/known_hosts
-
-# ────────────────────────────────────────────────────────────────────────────
-# Install pgBackRest inside the verify container
-#
-# WHY apk + edge community pin: timescale/timescaledb:latest-pg18 is an Alpine
-# image, so apk is the only package manager available. The Alpine stable repos
-# lag behind, so this pins the same alpine:edge community package the app
-# image uses (see timescaledb/Dockerfile). A client older than the one that
-# wrote the backups is not guaranteed to read them; newer is. If the pin
-# disappears from edge (edge only keeps the current version), the install
-# fails fast rather than silently degrading.
-#
-# Renovate bumps this together with the Dockerfile pin (same depName → same
-# branch), keeping the two in sync.
-# ────────────────────────────────────────────────────────────────────────────
-# renovate: datasource=apk depName=pgbackrest
-PGBACKREST_PIN="2.59.3-r0"
-PGBACKREST_REPO_URL="https://dl-cdn.alpinelinux.org/alpine/edge/community"
-echo "==> Installing pgBackRest ${PGBACKREST_PIN} in verify container ..."
-docker exec "${CONTAINER_NAME}" sh -c \
-  "apk add --no-cache --repository ${PGBACKREST_REPO_URL} 'pgbackrest=${PGBACKREST_PIN}'"
 
 # ────────────────────────────────────────────────────────────────────────────
 # Copy pgbackrest.conf into the verify container and patch it
@@ -742,6 +734,11 @@ if [[ "$REPO" == "1" && -n "${CONTAINER}" ]]; then
       echo "Recovery lag: ${_lag}s (live=${_live_max_unfiltered}, restored=${_restored_max}, threshold=${MAX_RECOVERY_LAG}s)"
       if [[ "$_lag" -le "$MAX_RECOVERY_LAG" ]]; then
         echo "PASS: recovery lag within threshold — WAL replay reached near-current state"
+        # Until the limit has passed since the backup, its own end is recent enough to pass.
+        if [[ "$_age" -le "$MAX_RECOVERY_LAG" ]]; then
+          echo "WARNING: this does not prove that WAL is replayed: the backup itself is only ${_age}s old."
+          echo "  Run again when it is over ${MAX_RECOVERY_LAG}s old, or with a lower --max-recovery-lag."
+        fi
       else
         echo "FAIL: recovery lag ${_lag}s exceeds ${MAX_RECOVERY_LAG}s"
         echo "  HINT: archive-get likely failed during PG startup, so recovery stopped at"

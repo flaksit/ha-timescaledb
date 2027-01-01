@@ -1,0 +1,11 @@
+# Two storage accounts that can only use SFTP and see only their own folder as /,
+# like the sub-accounts of a storage box.
+FROM alpine:3.23
+RUN apk add --no-cache openssh-server && ssh-keygen -A \
+  && for R in repo1 repo2; do \
+       adduser -D -H -h / -s /sbin/nologin "$R" && passwd -u "$R" \
+       && mkdir -p "/srv/$R/archive" "/srv/$R/backup" && chown "$R" "/srv/$R/archive" "/srv/$R/backup"; \
+     done; \
+  printf '%s\n' 'Subsystem sftp internal-sftp' 'AuthorizedKeysFile /keys/%u.pub' 'StrictModes no' \
+    'PasswordAuthentication no' 'ChrootDirectory /srv/%u' 'ForceCommand internal-sftp' > /etc/ssh/sshd_config
+CMD ["/usr/sbin/sshd", "-D", "-e"]

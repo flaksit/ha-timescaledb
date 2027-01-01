@@ -1,0 +1,24 @@
+name: Backups
+on:
+  pull_request:
+    paths: [timescaledb/**, scripts/verify-restore/verify-restore.sh, tests/backups/**, .github/workflows/backups.yaml]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  # The version that wrote the oldest backups that are still kept. The yearly
+  # ones are kept forever, so it stays as it is when pgBackRest moves on.
+  OLDEST: "2.59.3"
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: tests/backups/build.sh new
+      - run: tests/backups/build.sh old "$OLDEST"
+      - run: tests/backups/run.sh old new

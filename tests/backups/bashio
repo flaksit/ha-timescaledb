@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Stands in for bashio outside Home Assistant, where there is no Supervisor to
+# ask: the functions that the app's scripts use, with options from the file.
+bashio::config() { jq -r ".$1 // \"\"" /data/options.json; }
+bashio::config.true() { [ "$(jq -r ".$1" /data/options.json)" = true ]; }
+bashio::services.available() { false; }
+bashio::log.info() { echo "INFO $*" >&2; }
+bashio::log.warning() { echo "WARNING $*" >&2; }
+bashio::log.error() { echo "ERROR $*" >&2; }
+bashio::log.fatal() { echo "FATAL $*" >&2; }
+_script="$1"
+shift
+# shellcheck source=/dev/null
+. "$_script"
