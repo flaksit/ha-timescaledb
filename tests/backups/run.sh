@@ -7,7 +7,8 @@
 #   3. The old app comes back, on the database and the repositories that the new
 #      one wrote to.
 #
-# In each step a restore to a moment in time must give the rows of that moment.
+# In each step a restore to a moment in time must give the rows of that moment, and
+# scripts/verify-restore must pass on the backups of the old and of the new app.
 #
 # Usage: tests/backups/run.sh <old image> <new image>
 set -Eeuo pipefail
@@ -21,7 +22,6 @@ WORK="$(mktemp -d)"
 cleanup() {
   docker rm -f "$ID-app" "$ID-sftp" >/dev/null 2>&1 || true
   docker volume rm "$ID" >/dev/null 2>&1 || true
-  docker network rm "$ID" >/dev/null 2>&1 || true
   docker image rm "$ID-sftp" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -39,24 +39,25 @@ die() {
 mkdir "$WORK/keys"
 for R in repo1 repo2; do ssh-keygen -q -t ed25519 -N '' -C "$R" -f "$WORK/keys/$R"; done
 docker build -q -t "$ID-sftp" -f "$HERE/Dockerfile.sftp" "$HERE" >/dev/null
-docker network create "$ID" >/dev/null
 docker volume create "$ID" >/dev/null
-docker run -d --name "$ID-sftp" --network "$ID" --network-alias storage "$ID-sftp" >/dev/null
+docker run -d --name "$ID-sftp" "$ID-sftp" >/dev/null
+# By address: verify-restore.sh starts a container of its own, on the default network.
+STORAGE="$(docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$ID-sftp")"
 docker exec "$ID-sftp" mkdir /keys
 for R in repo1 repo2; do docker exec -i "$ID-sftp" sh -c "cat > /keys/$R.pub" <"$WORK/keys/$R.pub"; done
 # Every type of key, as the client picks one.
-HOST_KEYS="$(docker exec "$ID-sftp" sh -c 'cat /etc/ssh/ssh_host_*_key.pub' | sed 's/^/storage /')"
+HOST_KEYS="$(docker exec "$ID-sftp" sh -c 'cat /etc/ssh/ssh_host_*_key.pub' | sed "s/^/$STORAGE /")"
 
 python3 -c '
-import json
+import json, sys
 repo = lambda n: {f"repo{n}_sftp_{k}": v for k, v in
-                  dict(host="storage", port=22, user=f"repo{n}", path="/").items()}
+                  dict(host=sys.argv[1], port=22, user=f"repo{n}", path="/").items()}
 print(json.dumps(dict(
     database="homeassistant", shared_buffers="128MB", work_mem="16MB", effective_cache_size="256MB",
     max_connections=50, log_level="info", enable_jit=True, ha_db_password="",
     enable_readonly=True, readonly_password="", readonly_network="internal",
     enable_readwrite=False, enable_admin=False, enable_car_history=False,
-    backup_enabled=True, archive_timeout_seconds=3600, **repo(1), **repo(2))))' >"$WORK/options.json"
+    backup_enabled=True, archive_timeout_seconds=3600, **repo(1), **repo(2))))' "$STORAGE" >"$WORK/options.json"
 
 docker run --rm -i -v "$ID:/data" --entrypoint sh "$NEW" -c 'cat > /data/options.json; mkdir -p /data/secrets' <"$WORK/options.json"
 for R in repo1 repo2; do
@@ -70,7 +71,7 @@ logged() { docker logs "$ID-app" 2>&1 | grep "$1" >/dev/null; }
 
 start() { # <image>: run the whole app, as Home Assistant would
   docker rm -f "$ID-app" >/dev/null 2>&1 || true
-  docker run -d --name "$ID-app" --network "$ID" -v "$ID:/data" \
+  docker run -d --name "$ID-app" -v "$ID:/data" \
     -v "$HERE/bashio:/usr/bin/bashio:ro" "$1" >/dev/null
   # The last service starts only when the database has taken over from the setup.
   for _ in $(seq 120); do
@@ -108,11 +109,13 @@ yearly() { # the full backup to the second repository, as the schedule makes it
 }
 
 fill() { # <rows>: new rows, and a change in old ones so that incremental backups have work
-  sql "insert into readings select now() + n * interval '1 second', n % 50, random() from generate_series(1, $1) n;
-       update readings set value = value + 1 where sensor = 7;"
+  sql "insert into states
+         select start + n * interval '1 second', n % 50, random() from generate_series(1, $1) n,
+           (select coalesce(max(last_updated), now() - interval '2 days') as start from states) m;
+       update states set value = value + 1 where sensor = 7;"
 }
 
-fingerprint="select count(*) || ' rows, ' || md5(string_agg(r::text, ',' order by at, sensor, value)) from readings r"
+fingerprint="select count(*) || ' rows, ' || md5(string_agg(r::text, ',' order by last_updated, sensor, value)) from states r"
 
 moment() { # <name>: remember this moment and what the database holds
   sleep 1
@@ -142,6 +145,20 @@ restore() { # <repository> <time|immediate: the end of the backup> <moment> [bac
 
 labels() { in_app "pgbr --repo=$1 --output=json info" | jq -r '.[0].backup[].label'; }
 
+# The script that the user checks backups with. `ssh` to the host of Home Assistant
+# becomes a command on this machine, where the app runs.
+mkdir "$WORK/bin"
+printf '#!/bin/sh\nfor COMMAND; do :; done\nexec sh -c "$COMMAND"\n' >"$WORK/bin/ssh"
+chmod +x "$WORK/bin/ssh"
+user_check() {
+  for R in 1 2; do
+    PATH="$WORK/bin:$PATH" "$HERE/../../scripts/verify-restore/verify-restore.sh" \
+      --container "$ID-app" --repo "$R" >"$WORK/user-check" 2>&1 \
+      || { tail -40 "$WORK/user-check"; die "verify-restore.sh, repository $R"; }
+    sed -n "s/^PASS: row count/verify-restore.sh, repository $R: row count/p" "$WORK/user-check"
+  done
+}
+
 verify() { # the check of the running setup, and the weekly check of every file
   # The check is with the config of the archiving: only the first repository gets all WAL.
   in_app 'pgbr --config=/etc/pgbackrest/pgbackrest-archive.conf check
@@ -152,8 +169,8 @@ verify() { # the check of the running setup, and the weekly check of every file
 
 say "1. The old app"
 start "$OLD"
-sql "create table readings (at timestamptz not null, sensor int, value double precision);
-     select create_hypertable('readings', 'at', chunk_time_interval => interval '6 hours')" >/dev/null
+sql "create table states (last_updated timestamptz not null, sensor int, value double precision);
+     select create_hypertable('states', 'last_updated', chunk_time_interval => interval '6 hours')" >/dev/null
 fill 100000
 backup 1 full; fill 2000
 backup 1 diff; fill 2000
@@ -164,6 +181,7 @@ restore 2 immediate old-yearly
 fill 500; moment old; fill 500
 restore 1 time old
 verify
+user_check
 sql "$fingerprint" >"$WORK/before"
 stop
 
@@ -171,6 +189,8 @@ say "2. The new app on the old database and backups"
 start "$NEW"
 [ "$(sql "$fingerprint")" = "$(cat "$WORK/before")" ] || die "the database differs after the change of version"
 verify
+echo "The newest backups are still those of the old app:"
+user_check
 restore 1 time old
 fill 2000; backup 1 incr
 fill 2000; backup 1 diff; fill 500
@@ -187,6 +207,8 @@ restore 1 immediate old-backup "$OLD_LAST"
 restore 2 immediate new-yearly
 restore 2 immediate old-yearly "$OLD_YEARLY"
 verify
+echo "The newest backups are those of the new app:"
+user_check
 sql "$fingerprint" >"$WORK/before"
 stop
 
