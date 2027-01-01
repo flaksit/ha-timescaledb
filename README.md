@@ -44,7 +44,7 @@ tests/backups/build.sh old 2.59.3   # with another pgBackRest version
 tests/backups/run.sh old new
 ```
 
-GitHub runs the same on amd64 for each pull request that changes the app.
+GitHub runs the same on amd64 and arm64 for each pull request that changes the app.
 
 ## License
 
