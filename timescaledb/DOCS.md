@@ -113,6 +113,17 @@ Read-write access (SELECT, INSERT, UPDATE, DELETE) without DDL privileges. For c
 | `readwrite_password` | string | *(auto-generated)* | Password for `homeassistant_rw`. Leave empty to auto-generate. |
 | `readwrite_network` | string | `internal` | `internal` = HAOS network only. `external` = any IP. |
 
+#### car_history (optional)
+
+For the [Car Trip History](https://github.com/flaksit/ha-car-trip-history) app. Owns the schema `car_history`, in which that app keeps its tables, and can only read the tables in `public`. Turning the option off later keeps the role and its tables, but it can no longer connect.
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `enable_car_history` | bool | `false` | Create the `car_history` role and its schema. |
+| `car_history_password` | string | *(auto-generated)* | Password for `car_history`. Leave empty to auto-generate. |
+
+This role can only connect from within the HAOS app network (172.30.32.0/23).
+
 #### postgres / admin (optional)
 
 Full superuser access via the built-in `postgres` role.

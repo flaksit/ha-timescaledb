@@ -41,6 +41,12 @@ configuration:
   readwrite_network:
     name: Read-Write Network
     description: "Network access for 'homeassistant_rw'. internal = HAOS apps only. external = any IP (also enable host port in Network tab)"
+  enable_car_history:
+    name: Enable Car Trip History Role
+    description: "Create the 'car_history' role and its schema, for the Car Trip History app. It can only read the other tables, and connect from HAOS apps only"
+  car_history_password:
+    name: Car Trip History Password
+    description: "Password for 'car_history' (leave empty to auto-generate)"
   enable_admin:
     name: Enable Admin Access
     description: "Set password on 'postgres' superuser and allow remote access"

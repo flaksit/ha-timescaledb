@@ -30,6 +30,11 @@ host    all       homeassistant_rw   ::/0             scram-sha-256
 {{ end }}
 {{ end }}
 
+{{ if .enable_car_history }}
+# car_history role — always internal only (HAOS app network)
+host    all       car_history        172.30.32.0/23   scram-sha-256
+{{ end }}
+
 {{ if .enable_admin }}
 # postgres superuser
 {{ if eq .admin_network "internal" }}

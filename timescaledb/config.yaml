@@ -1,5 +1,5 @@
 name: TimescaleDB
-version: "1.1.5"
+version: "1.2.0"
 slug: timescaledb
 description: PostgreSQL 18 + TimescaleDB 2.30.2 time-series database for Home Assistant
 url: https://github.com/flaksit/ha-timescaledb
@@ -41,6 +41,8 @@ options:
   enable_readwrite: false
   readwrite_password: ""
   readwrite_network: internal
+  enable_car_history: false
+  car_history_password: ""
   enable_admin: false
   admin_password: ""
   admin_network: internal
@@ -70,6 +72,8 @@ schema:
   enable_readwrite: bool
   readwrite_password: "str?"
   readwrite_network: list(internal|external)
+  enable_car_history: bool
+  car_history_password: "str?"
   enable_admin: bool
   admin_password: "str?"
   admin_network: list(internal|external)

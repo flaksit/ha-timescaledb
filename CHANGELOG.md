@@ -6,7 +6,13 @@ All notable changes to this addon are documented here. Format loosely follows
 (`-phaseN.M`) mark in-flight development iterations and are not released to
 HACS.
 
-## [Unreleased]
+## [1.2.0] — 2027-01-01
+
+### Added
+
+- Option `enable_car_history`: the role `car_history` with a schema of its own,
+  for the [Car Trip History](https://github.com/flaksit/ha-car-trip-history)
+  app. Off by default.
 
 ### Changed
 
