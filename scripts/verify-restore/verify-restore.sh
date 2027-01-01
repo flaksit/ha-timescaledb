@@ -734,6 +734,11 @@ if [[ "$REPO" == "1" && -n "${CONTAINER}" ]]; then
       echo "Recovery lag: ${_lag}s (live=${_live_max_unfiltered}, restored=${_restored_max}, threshold=${MAX_RECOVERY_LAG}s)"
       if [[ "$_lag" -le "$MAX_RECOVERY_LAG" ]]; then
         echo "PASS: recovery lag within threshold — WAL replay reached near-current state"
+        # Until the limit has passed since the backup, its own end is recent enough to pass.
+        if [[ "$_age" -le "$MAX_RECOVERY_LAG" ]]; then
+          echo "WARNING: this does not prove that WAL is replayed: the backup itself is only ${_age}s old."
+          echo "  Run again when it is over ${MAX_RECOVERY_LAG}s old, or with a lower --max-recovery-lag."
+        fi
       else
         echo "FAIL: recovery lag ${_lag}s exceeds ${MAX_RECOVERY_LAG}s"
         echo "  HINT: archive-get likely failed during PG startup, so recovery stopped at"

@@ -17,7 +17,9 @@ HACS.
 ### Changed
 
 - pgBackRest 2.59.3 → 2.60.2, built from its release source. A restore now stops
-  with an error when a page of the database has a wrong checksum, and old
+  with an error when a page of the database has a wrong checksum, and leaves a
+  cluster that can't start; `--no-checksum-page-error` makes it warn instead
+  (see "A restore stops at a wrong page checksum" in the documentation). Old
   backups do not expire while the oldest one that is kept has such a page.
 - `verify-restore.sh` restores with the app's own version of pgBackRest and
   TimescaleDB. It needs a clone of this repository.
