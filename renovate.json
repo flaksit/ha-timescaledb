@@ -24,13 +24,11 @@
       "extractVersionTemplate": "^(?<version>\\d+\\.\\d+\\.\\d+)-pg18$"
     },
     {
-      "description": "Versions annotated with a `# renovate:` comment on the preceding line (build.yaml args, apk pins in the Dockerfile and verify-restore.sh)",
+      "description": "Versions annotated with a `# renovate:` comment on the preceding line (the args in build.yaml)",
       "customType": "regex",
-      "managerFilePatterns": ["/(^|/)build\\.yaml$/", "/(^|/)Dockerfile$/", "/(^|/)verify-restore\\.sh$/"],
+      "managerFilePatterns": ["/(^|/)build\\.yaml$/"],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\n\\s*\\w+: \"?(?<currentValue>[^\"\\s]+)\"?",
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\n[^\\n]*\"\\w[\\w-]*=(?<currentValue>[^\"]+)\"",
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\n\\w+=\"(?<currentValue>[^\"]+)\""
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?\\n\\s*\\w+: \"?(?<currentValue>[^\"\\s]+)\"?"
       ]
     }
   ],
@@ -41,15 +39,9 @@
       "extractVersion": "^v(?<version>.+)$"
     },
     {
-      "description": "pgbackrest is installed from Alpine edge/community (Dockerfile, verify-restore.sh). Read edge's APKINDEX directly instead of Repology, whose lookups fail from Renovate. The x86_64 index stands in for all arches: edge builds them from one APKBUILD.",
-      "matchDatasources": ["apk"],
-      "registryUrls": ["https://dl-cdn.alpinelinux.org/alpine?branch=edge&components=community&arch=x86_64"]
-    },
-    {
-      "description": "The dockerfile manager also extracts the `apk add pkg=ver` pin, duplicating the `# renovate:` annotated one; the regex manager owns it so Dockerfile and verify-restore.sh bump in one branch",
-      "matchManagers": ["dockerfile"],
-      "matchDatasources": ["apk"],
-      "enabled": false
+      "description": "pgBackRest's release tags look like `release/2.60.2`",
+      "matchPackageNames": ["pgbackrest/pgbackrest"],
+      "extractVersion": "^release/(?<version>.+)$"
     },
     {
       "description": "s6-overlay uses 4-part versions (3.2.2.0), which semver rejects",

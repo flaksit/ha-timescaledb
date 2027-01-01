@@ -1,52 +1,59 @@
 ARG BUILD_FROM
 
-# pgbackrest staging image — discarded after binary + .so extraction.
-# WHY multi-stage: Direct `apk add pgbackrest` in the runtime stage pulls the
-# Alpine `postgresql18` server (~180 MiB) as a transitive dep, which collides
-# with the source-built PG18 in /usr/local/bin and creates /etc/postgresql as
-# a symlink that breaks `COPY rootfs /` later. Multi-stage takes only the
-# pgbackrest binary plus missing .so libs (libssh2, libbz2) into the runtime.
-# WHY the stage is FROM alpine:edge: pgbackrest comes from edge, and can need
-# newer libs than those of the TimescaleDB image's Alpine release. Installed on
-# top of that image, apk then refuses, as both versions of such a lib can't be
-# installed together (pgbackrest 2.60.2 needs libxml2.so.16, PostgreSQL there
-# libxml2.so.2).
-# WHY only libs the runtime lacks are copied: copying every linked lib would
-# overwrite the runtime's musl/openssl with edge's builds, on which PostgreSQL
-# then runs too.
-# WHAT ldd guard catches: a pgbackrest build that needs newer versions of the
-# libs that the runtime does have. The RUN step in the runtime stage fails the
-# build if any library or symbol is unresolved.
-# VERSION note: pgbackrest is pulled from alpine:edge community because Alpine
-# stable lags behind upstream releases. The pinned version is subject to an
-# upstream pgbackrest bug in storageSftpPathCreate (path-create infinite
-# recursion when SFTP returns NO_SUCH_FILE walking up to `/`; no upstream issue
-# filed yet). The bug is avoided by configuring pgBackRest against Hetzner
-# *sub-account* chroots at repo-path `/`, not against the main account with
-# subpaths. See DOCS.md section "Backup (pgBackRest to Hetzner Storage Box)".
-FROM ${BUILD_FROM} AS runtime-libs
-# By name, not by path: the image has libpq in /usr/local/lib.
-RUN find /lib /usr/lib /usr/local/lib -name '*.so*' -exec basename {} \; | sort -u > /tmp/runtime-libs
+# pgBackRest, built from its release source on top of the TimescaleDB image.
+# WHY from source: this must still build long after a version was pinned, and the
+# backup tool must not change unless its version here does. Alpine's repositories
+# keep only the current version of a package, so a pinned `apk add` breaks when
+# Alpine moves on; its stable releases are also older than the version that wrote
+# the existing backups, and a client older than the writer is not guaranteed to
+# read them. GitHub keeps every release.
+# WHY from the same image: the binary then links to the libraries that the
+# runtime has, so PostgreSQL's own libraries stay as TimescaleDB ships them.
+FROM ${BUILD_FROM} AS pgbackrest-build
 
-FROM alpine:edge AS pgbackrest-stage
-COPY --from=runtime-libs /tmp/runtime-libs /tmp/runtime-libs
+ARG PGBACKREST_VERSION
 
-# renovate: datasource=apk depName=pgbackrest
-RUN apk add --no-cache "pgbackrest=2.60.2-r0"
-
-# Export the pgbackrest binary plus only the .so files the runtime image lacks
-# (currently libssh2.so.1, libbz2.so.1, libxml2.so.16; ldd parsing picks up future additions).
+# curl-dev: the image's libpq.pc refers to it.
 RUN set -eux; \
-    mkdir -p /export/usr/bin; \
-    cp /usr/bin/pgbackrest /export/usr/bin/pgbackrest; \
-    LIBS=$(ldd /usr/bin/pgbackrest | awk '/=>/ {print $3}' | grep -E '^/(usr/)?lib/' || true); \
-    for L in $LIBS; do \
-      grep -qxF "$(basename $L)" /tmp/runtime-libs && continue; \
-      mkdir -p "/export$(dirname $L)"; \
-      cp -aL "$L" "/export$L"; \
+    find /lib /usr/lib /usr/local/lib -name '*.so*' -exec basename {} \; | sort -u > /tmp/runtime-libs; \
+    apk add --no-cache build-base meson pkgconf curl \
+      bzip2-dev curl-dev libssh2-dev libxml2-dev lz4-dev openssl-dev zlib-dev zstd-dev
+
+# WHY the release's own tarball and not GitHub's archive of the tag: it holds the
+# generated code, without which the build needs more tools.
+# WHY libssh2 and libzstd are enabled by name: with the default (`auto`), a build
+# without SFTP or zstd succeeds, and only the backups fail.
+RUN set -eux; \
+    mkdir /tmp/src; \
+    curl -fsSL "https://github.com/pgbackrest/pgbackrest/releases/download/release/${PGBACKREST_VERSION}/pgbackrest-${PGBACKREST_VERSION}.tar.gz" \
+      | tar -xzf - --strip-components=1 -C /tmp/src; \
+    meson setup --prefix=/usr --buildtype=release \
+      -Dlibssh2=enabled -Dlibzstd=enabled -Dlibsystemd=disabled /tmp/build /tmp/src; \
+    ninja -C /tmp/build; \
+    install -D -s /tmp/build/src/pgbackrest /export/usr/bin/pgbackrest
+
+# Add the libraries that the runtime lacks (libssh2, libbz2). The others are left
+# out: copying them would replace libraries that PostgreSQL runs on.
+RUN set -eux; \
+    for L in $(ldd /export/usr/bin/pgbackrest | awk '$2 == "=>" {print $3}'); do \
+      grep -qxF "$(basename "$L")" /tmp/runtime-libs && continue; \
+      install -D "$L" "/export$L"; \
     done
 
-FROM ${BUILD_FROM}
+# The TimescaleDB image with pgBackRest. A stage of its own, as verify-restore.sh
+# restores with it.
+FROM ${BUILD_FROM} AS timescaledb-pgbackrest
+
+ARG PGBACKREST_VERSION
+
+COPY --from=pgbackrest-build /export/ /
+
+# ldd fails the build on a missing library, and prints an error for a missing symbol.
+RUN set -eux; \
+    ! ldd /usr/bin/pgbackrest 2>&1 | grep -E 'not found|Error'; \
+    test "$(pgbackrest version)" = "pgBackRest ${PGBACKREST_VERSION}"
+
+FROM timescaledb-pgbackrest
 
 ARG S6_OVERLAY_VERSION
 ARG BASHIO_VERSION
@@ -99,20 +106,6 @@ RUN set -eux; \
     curl -L -f -o /usr/bin/tempio \
       "https://github.com/home-assistant/tempio/releases/download/${TEMPIO_VERSION}/tempio_${TEMPIO_ARCH}"; \
     chmod +x /usr/bin/tempio
-
-# Install pgbackrest from staging image — see top-of-file comment block for rationale.
-# Copies binary + delta .so libs (libssh2, libbz2, libxml2) from /export/ into the runtime
-# filesystem, then fails the build immediately if any symbol is unresolved.
-COPY --from=pgbackrest-stage /export/ /
-
-RUN set -eux; \
-    UNRESOLVED=$(ldd /usr/bin/pgbackrest | grep 'not found' || true); \
-    if [ -n "$UNRESOLVED" ]; then \
-      echo "ERROR: pgbackrest has unresolved .so dependencies:"; \
-      echo "$UNRESOLVED"; \
-      exit 1; \
-    fi; \
-    /usr/bin/pgbackrest version | grep -E '^pgBackRest 2\.[0-9]+\.[0-9]+'
 
 # Create data directory for persistent storage
 RUN mkdir -p /data

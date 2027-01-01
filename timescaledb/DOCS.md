@@ -503,8 +503,8 @@ hardware failure or for an offline drill — use the `verify-restore` script:
 The script:
 
 1. Pulls secrets from the HA host (or from your `pass` store if HA is offline)
-2. Starts a throwaway `timescale/timescaledb:latest-pg18` Docker container
-3. Installs pgBackRest and restores the most recent backup from the chosen repo
+2. Builds the TimescaleDB image with the pgBackRest version of the app, and starts a throwaway Docker container of it
+3. Restores the most recent backup from the chosen repo
 4. Queries both the restored database and the live HA instance to confirm row counts match
 5. Cleans up the container and temp files on exit
 
