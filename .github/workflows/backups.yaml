@@ -1,7 +1,7 @@
 name: Backups
 on:
   pull_request:
-    paths: [timescaledb/**, tests/backups/**, .github/workflows/backups.yaml]
+    paths: [timescaledb/**, scripts/verify-restore/verify-restore.sh, tests/backups/**, .github/workflows/backups.yaml]
   workflow_dispatch:
 permissions:
   contents: read
