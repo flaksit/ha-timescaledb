@@ -84,13 +84,17 @@ start() { # <image>: run the whole app, as Home Assistant would
 }
 stop() { # with a client that stays connected, as the recorder does
   docker exec -d "$ID-app" psql -h /tmp -U postgres -d homeassistant -c 'select pg_sleep(600)'
-  sleep 1
+  for _ in $(seq 10); do
+    [ "$(sql "select count(*) from pg_stat_activity where query = 'select pg_sleep(600)'")" = 1 ] && break
+    sleep 1
+  done
+  [ "$(sql "select count(*) from pg_stat_activity where query = 'select pg_sleep(600)'")" = 1 ] || die "no client is connected"
   docker stop -t 60 "$ID-app" >/dev/null
   [ "$(docker inspect -f '{{.State.ExitCode}}' "$ID-app")" != 137 ] || die "the app had to be killed"
-  logged 'received fast shutdown request' || die "the database did not get a fast shutdown"
-  # All WAL is in the repository: PostgreSQL marks a segment that is not with .ready
-  docker run --rm -v "$ID:/data" --entrypoint sh "$NEW" -c '! ls /data/postgres/pg_wal/archive_status/*.ready 2>/dev/null' \
-    || die "WAL is not archived at the stop"
+  # A clean shutdown closes the last WAL segment too. PostgreSQL marks a segment that is not archived with .ready
+  docker run --rm -v "$ID:/data" --entrypoint sh "$NEW" -c '
+    pg_controldata /data/postgres | grep -q "^Database cluster state: *shut down$" || { echo "not shut down cleanly"; exit 1; }
+    ! ls /data/postgres/pg_wal/archive_status/*.ready 2>/dev/null' || die "the stop of the database"
 }
 
 sql() { docker exec -i "$ID-app" psql -h /tmp -U postgres -d homeassistant -v ON_ERROR_STOP=1 -qAt -c "$1"; }
