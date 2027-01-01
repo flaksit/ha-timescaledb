@@ -211,6 +211,30 @@ EOSQL
     bashio::log.info "Role 'homeassistant_rw' ready."
 fi
 
+# car_history role — optional, for the Car Trip History app. Owns its schema; in public it may only read,
+# so that a fault in that app can't harm the recorded history.
+if bashio::config.true 'enable_car_history'; then
+    CAR_PW=$(ensure_password "car_history" "car_history_password")
+    psql -U postgres -h /tmp -d "${DB_NAME}" <<-EOSQL
+        DO \$\$
+        BEGIN
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'car_history') THEN
+                CREATE ROLE car_history LOGIN PASSWORD '${CAR_PW}';
+                RAISE NOTICE 'Created role car_history';
+            ELSE
+                ALTER ROLE car_history PASSWORD '${CAR_PW}';
+            END IF;
+        END
+        \$\$;
+        GRANT CONNECT ON DATABASE "${DB_NAME}" TO car_history;
+        GRANT USAGE ON SCHEMA public TO car_history;
+        GRANT SELECT ON ALL TABLES IN SCHEMA public TO car_history;
+        ALTER DEFAULT PRIVILEGES FOR ROLE homeassistant IN SCHEMA public GRANT SELECT ON TABLES TO car_history;
+        CREATE SCHEMA IF NOT EXISTS car_history AUTHORIZATION car_history;
+EOSQL
+    bashio::log.info "Role 'car_history' ready."
+fi
+
 # postgres superuser — optional, just set a password
 if bashio::config.true 'enable_admin'; then
     ADMIN_PW=$(ensure_password "postgres" "admin_password")
@@ -231,6 +255,10 @@ fi
 if bashio::config.true 'enable_readwrite'; then
     RW_PW_LOG=$(cat "${SECRETS_DIR}/homeassistant_rw_password")
     bashio::log.info "  homeassistant_rw: postgresql://homeassistant_rw:${RW_PW_LOG}@${APP_HOSTNAME}:5432/${DB_NAME}"
+fi
+if bashio::config.true 'enable_car_history'; then
+    CAR_PW_LOG=$(cat "${SECRETS_DIR}/car_history_password")
+    bashio::log.info "  car_history: postgresql://car_history:${CAR_PW_LOG}@${APP_HOSTNAME}:5432/${DB_NAME}"
 fi
 if bashio::config.true 'enable_admin'; then
     ADMIN_PW_LOG=$(cat "${SECRETS_DIR}/postgres_password")
