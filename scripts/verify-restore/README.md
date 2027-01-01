@@ -97,9 +97,9 @@ The script calls `pgbackrest info --output=json` and extracts the `timestamp.sto
 the most recent backup entry for the selected repo. This is the Unix epoch when pgBackRest
 finished writing the backup to Hetzner.
 
-This is the authoritative freshness signal. Row timestamps (`max(time)` in the `states` table)
+This is the authoritative freshness signal. Row timestamps (`max(last_updated)` in the `states` table)
 are NOT used as the primary gate: if no Home Assistant entity changed state recently, even a
-current and valid backup would fail a `max(time)` freshness check, producing false alarms.
+current and valid backup would fail a `max(last_updated)` freshness check, producing false alarms.
 
 Thresholds:
 
@@ -116,13 +116,13 @@ So within 3900 s after a backup the check also passes without any WAL. The scrip
 
 ### Secondary: Row count exact match
 
-Requires live HAOS host access. The script queries `count(*), max(time), min(time)` from the
+Requires live HAOS host access. The script queries `count(*), max(last_updated), min(last_updated)` from the
 `states` table in the restored database, then queries the live TimescaleDB with a
-`WHERE time <= <restored_max_time>` filter to get a comparable slice. Results must match
+`WHERE last_updated <= <restored max>` filter to get a comparable slice. Results must match
 exactly. If the live HAOS host is offline (offline mode), this check is skipped with an `INFO`
 message.
 
-`max(time)` from the restored database is also logged separately as a data sanity indicator.
+`max(last_updated)` from the restored database is also logged separately as a data sanity indicator.
 
 ## Offline DR scenario
 
