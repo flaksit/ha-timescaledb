@@ -82,7 +82,16 @@ start() { # <image>: run the whole app, as Home Assistant would
   logged 'stanza-create OK' || die "the repositories are not ready"
   docker exec "$ID-app" pgbackrest version
 }
-stop() { docker stop -t 60 "$ID-app" >/dev/null; }
+stop() { # with a client that stays connected, as the recorder does
+  docker exec -d "$ID-app" psql -h /tmp -U postgres -d homeassistant -c 'select pg_sleep(600)'
+  sleep 1
+  docker stop -t 60 "$ID-app" >/dev/null
+  [ "$(docker inspect -f '{{.State.ExitCode}}' "$ID-app")" != 137 ] || die "the app had to be killed"
+  logged 'received fast shutdown request' || die "the database did not get a fast shutdown"
+  # All WAL is in the repository: PostgreSQL marks a segment that is not with .ready
+  docker run --rm -v "$ID:/data" --entrypoint sh "$NEW" -c '! ls /data/postgres/pg_wal/archive_status/*.ready 2>/dev/null' \
+    || die "WAL is not archived at the stop"
+}
 
 sql() { docker exec -i "$ID-app" psql -h /tmp -U postgres -d homeassistant -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 
