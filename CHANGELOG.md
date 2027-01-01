@@ -10,13 +10,16 @@ HACS.
 
 ### Changed
 
-- pgBackRest 2.59.3 → 2.60.2.
+- pgBackRest 2.59.3 → 2.60.2, built from its release source. A restore now stops
+  with an error when a page of the database has a wrong checksum, and old
+  backups do not expire while the oldest one that is kept has such a page.
+- `verify-restore.sh` restores with the app's own version of pgBackRest and
+  TimescaleDB. It needs a clone of this repository.
 
 ### Fixed
 
-- The image could not be built, and so the app not installed or updated: Alpine
-  edge no longer has pgBackRest 2.59.3, and newer versions need a library that
-  the TimescaleDB image does not have.
+- The image could not be built, and so the app not installed or updated: it
+  pinned a version of pgBackRest that Alpine no longer has.
 
 ## [1.1.5] — 2026-12-17
 

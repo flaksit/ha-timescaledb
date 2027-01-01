@@ -34,6 +34,18 @@ See the [full documentation](timescaledb/DOCS.md) for configuration options.
 
 Other component versions are pinned in [`timescaledb/build.yaml`](timescaledb/build.yaml) and [`timescaledb/Dockerfile`](timescaledb/Dockerfile).
 
+## Testing
+
+`tests/backups/` runs the whole app in Docker, with two encrypted repositories on an SFTP server and made-up data. It proves that a new version opens the database of the old one, reads its backups and makes its own, and that the old version can return:
+
+```bash
+tests/backups/build.sh new
+tests/backups/build.sh old 2.59.3   # with another pgBackRest version
+tests/backups/run.sh old new
+```
+
+GitHub runs the same on amd64 and arm64 for each pull request that changes the app.
+
 ## License
 
 See [LICENSE](LICENSE).

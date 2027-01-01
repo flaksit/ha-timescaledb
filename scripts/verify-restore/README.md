@@ -13,6 +13,7 @@ The restore runs with `--archive-mode=off`, so the promoted test cluster never p
 
 ## Prerequisites
 
+- A clone of this repository at the version of the installed app: the script builds its image from `timescaledb/`
 - `docker` (running locally on the operator's workstation)
 - `ssh` with the HAOS host reachable via the configured alias (default: `ha`)
 - `jq` (for parsing pgBackRest info JSON)
